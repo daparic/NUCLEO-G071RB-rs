@@ -26,8 +26,9 @@ use panic_halt as _;
 
 // `stm32g0xx_hal::interrupt` is the device-specific interrupt module (re-exported
 // from the stm32g0 PAC).  It must be in scope as `interrupt` so that the
-// `#[cortex_m_rt::interrupt]` proc-macro can validate the handler name.
+// `#[interrupt]` proc-macro can validate the handler name at compile time.
 use stm32g0xx_hal::{
+    gpio::SignalEdge,
     interrupt,
     prelude::*,
     rcc::{self, PllConfig, PLLSrc},
@@ -47,18 +48,16 @@ const BLINK_PERIODS_MS: [u32; 5] = [1000, 500, 250, 125, 62];
 
 // ---------------------------------------------------------------------------
 // EXTI4_15 interrupt — fires on the falling edge of PC13 (USER button press).
-//
-// STM32G0 EXTI register offsets (RM0444 §19.4):
-//   FPR1 @ base+0x10 — Falling-edge Pending Register (write-1-to-clear)
 // ---------------------------------------------------------------------------
 #[interrupt]
 fn EXTI4_15() {
-    // Clear the falling-edge pending flag for EXTI line 13 (write-1-to-clear).
+    // Clear the falling-edge pending flag for EXTI line 13.
+    // FPR1 is write-1-to-clear; accessing via raw PAC pointer is the standard
+    // pattern when the peripheral is owned by main() and inaccessible here.
     unsafe {
-        core::ptr::write_volatile(
-            (stm32::EXTI::ptr() as usize + 0x10) as *mut u32,
-            1 << 13,
-        );
+        (*stm32::EXTI::ptr())
+            .fpr1
+            .modify(|_, w| w.bits(1 << 13));
     }
 
     free(|cs| {
@@ -97,8 +96,6 @@ fn main() -> ! {
     let gpioc = dp.GPIOC.split(&mut rcc);
 
     let mut led = gpioa.pa5.into_push_pull_output();
-    // PC13 USER button: board has an external pull-up; no internal pull needed.
-    let _btn = gpioc.pc13.into_floating_input();
 
     // -----------------------------------------------------------------------
     // USART2: PA2 = TX (AF1), PA3 = RX (AF1), 115200 baud 8N1.
@@ -115,46 +112,29 @@ fn main() -> ! {
         .unwrap();
 
     // -----------------------------------------------------------------------
-    // Configure EXTI line 13 for falling-edge interrupt on PC13 (USER button).
+    // Configure PC13 (USER button) as falling-edge EXTI interrupt.
     //
-    // STM32G0 EXTI register offsets (RM0444 §19.4):
-    //   FTSR1   @ base+0x04 — Falling Trigger Selection Register
-    //   EXTICR4 @ base+0x6C — GPIO port selection for lines 12–15
-    //   IMR1    @ base+0x80 — Interrupt Mask Register
-    //
-    // Note: in STM32G0 the EXTICR registers live inside the EXTI peripheral
-    // (not in SYSCFG as on older STM32 families).
+    // gpio.listen() is used instead of raw register writes because the STM32G0
+    // EXTICR field layout differs from older STM32 families: each EXTI line
+    // occupies 8 bits (not 4), so the field for line 13 is at EXTICR4[15:8].
+    // gpio.listen() computes `(pin % 4) * 8` correctly; raw writes with a
+    // 4-bit mask land on the wrong bits and silently leave the routing as PA.
     // -----------------------------------------------------------------------
-    unsafe {
-        let base = stm32::EXTI::ptr() as usize;
+    let mut exti = dp.EXTI;
+    let _btn = gpioc.pc13.listen(SignalEdge::Falling, &mut exti);
 
-        // EXTICR4 bits [7:4] = EXTI13 source: Port C = 0b0010
-        let exticr4 = (base + 0x6C) as *mut u32;
-        core::ptr::write_volatile(
-            exticr4,
-            (core::ptr::read_volatile(exticr4) & !(0xF << 4)) | (0b0010 << 4),
-        );
-
-        // FTSR1 bit 13: enable falling-edge trigger for line 13
-        let ftsr1 = (base + 0x04) as *mut u32;
-        core::ptr::write_volatile(ftsr1, core::ptr::read_volatile(ftsr1) | (1 << 13));
-
-        // IMR1 bit 13: unmask EXTI line 13
-        let imr1 = (base + 0x80) as *mut u32;
-        core::ptr::write_volatile(imr1, core::ptr::read_volatile(imr1) | (1 << 13));
-
-        // Enable EXTI4_15 in the NVIC
-        NVIC::unmask(Interrupt::EXTI4_15);
-    }
+    // Enable EXTI4_15 in the NVIC (covers GPIO lines 4–15, including PC13).
+    unsafe { NVIC::unmask(Interrupt::EXTI4_15) };
 
     // -----------------------------------------------------------------------
     // SysTick-based delay (64 MHz system clock)
     // -----------------------------------------------------------------------
     let mut delay = Delay::new(cp.SYST, 64_000_000);
 
-    writeln!(serial, "== NUCLEO-G071RB-rs Blink+Button ==").ok();
-    writeln!(serial, "Press USER button to increase blink speed.").ok();
-    writeln!(serial, "[BOOT] speed=0  half-period=1000 ms").ok();
+    // Use \r\n line endings: picocom (and most terminals) need CR+LF.
+    write!(serial, "== NUCLEO-G071RB-rs Blink+Button ==\r\n").ok();
+    write!(serial, "Press USER button to increase blink speed.\r\n").ok();
+    write!(serial, "[BOOT] speed=0  half-period=1000 ms\r\n").ok();
 
     // -----------------------------------------------------------------------
     // Main loop
@@ -170,9 +150,9 @@ fn main() -> ! {
         });
 
         if pressed {
-            writeln!(
+            write!(
                 serial,
-                "[BTN] speed={}  half-period={} ms",
+                "[BTN] speed={}  half-period={} ms\r\n",
                 idx, BLINK_PERIODS_MS[idx]
             )
             .ok();
