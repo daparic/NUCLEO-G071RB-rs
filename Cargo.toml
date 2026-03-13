@@ -1,0 +1,23 @@
+[package]
+name = "nucleo-g071rb"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "blink_button"
+path = "src/main.rs"
+
+[dependencies]
+cortex-m     = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt  = "0.7"
+panic-halt   = "0.2"
+
+[dependencies.stm32g0xx-hal]
+version  = "0.2"
+features = ["stm32g071", "rt"]
+
+[profile.release]
+codegen-units = 1
+debug         = true   # keep debug symbols for GDB / probe-rs
+lto           = true
+opt-level     = "s"    # optimise for size

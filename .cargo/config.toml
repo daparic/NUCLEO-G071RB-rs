@@ -1,0 +1,9 @@
+[build]
+target = "thumbv6m-none-eabi"
+
+[target.thumbv6m-none-eabi]
+rustflags = ["-C", "link-arg=-Tlink.x"]
+
+# Flash with STM32CubeProgrammer via ST-LINK (SWD).
+# Usage: cargo run --release
+runner = "./flash.sh"
