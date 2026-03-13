@@ -103,7 +103,74 @@ Press USER button to increase blink speed.
 
 ## Size comparison
 
-| | Flash | RAM |
-|-|------:|----:|
-| C (STM32 HAL + newlib-nano) | 14 224 B | 2 168 B |
-| Rust | 3 344 B | 8 B |
+Measured with `arm-none-eabi-size -A` on release builds.
+
+| | Flash | RAM (BSS+DATA) | RAM (stack reservation) |
+|-|------:|---------------:|-------------------------:|
+| C (STM32 HAL + newlib-nano) | 11 116 B | 628 B | 1 540 B (fixed) |
+| Rust | 3 356 B | 8 B | ~35 900 B (all remaining) |
+
+The C binary allocates a fixed 512 B heap + 1 024 B stack in the linker script
+(`._user_heap_stack`), for a worst-case RAM budget of **2 168 B**.
+The Rust binary has no fixed reservation — `cortex-m-rt` leaves all RAM above
+`.bss`/`.data` available as stack (~35.9 KB on this device).
+
+### Why Rust Flash is ~3× smaller
+
+**1. No printf / newlib-nano (~3 800 B saved)**
+
+The C project calls `printf` / `HAL_UART_Transmit`, which pulls in newlib-nano's
+entire formatted-output subsystem even though only a tiny subset is used:
+
+| Symbol | Size |
+|--------|-----:|
+| `_vfprintf_r` / `_vfiprintf_r` | 1 136 B |
+| `_printf_i` | 540 B |
+| `_printf_common` | 222 B |
+| `__sflush_r` / `__swsetup_r` | 456 B |
+| `_puts_r` | 172 B |
+| `_malloc_r` / `_free_r` | 404 B |
+| `__udivmoddi4` (64-bit division, pulled in by printf) | 408 B |
+
+Rust uses `core::fmt::Write` — a zero-allocation trait implemented directly on
+`Serial`. Only the format specifiers actually used are monomorphised; everything
+else is eliminated by the compiler. No heap, no FILE machinery, no C runtime.
+
+**2. HAL: general-purpose vs. focused (~4 000 B saved)**
+
+The STM32 C HAL is designed to handle every chip variant and every peripheral
+configuration at runtime. Each driver carries runtime checks, error-state
+machines, and callbacks for features this project never uses:
+
+| Symbol | Size |
+|--------|-----:|
+| `HAL_RCC_OscConfig` | 1 232 B |
+| `HAL_UART_Init` + `UART_CheckIdleState` | 1 392 B |
+| `HAL_GPIO_Init` | 484 B |
+| `HAL_RCC_ClockConfig` | 400 B |
+| `HAL_UART_Transmit` | 296 B |
+
+The Rust HAL (`stm32g0xx-hal`) expresses peripheral configuration through the
+type system. Choices made at compile time — baud rate, pin mode, PLL factors —
+are resolved entirely by the compiler. Only the register writes actually needed
+survive into the binary. Link-Time Optimisation (LTO, enabled in `Cargo.toml`)
+then eliminates everything else across crate boundaries.
+
+**3. No C runtime startup (~200 B saved)**
+
+The C binary includes `startup_stm32g071xx.s` (zero-init of BSS, copy of DATA,
+call to `SystemInit`, call to `main`). `cortex-m-rt` provides an equivalent but
+stripped-down reset handler with no SystemInit indirection.
+
+### Why Rust RAM is ~79× smaller (BSS+DATA)
+
+| C symbol | Size | Equivalent in Rust |
+|----------|-----:|--------------------|
+| `__sf` (stdin/stdout/stderr FILE structs) | 312 B | — (no stdio) |
+| `huart2` `UART_HandleTypeDef` | 148 B | zero-size HAL type |
+| `_impure_data` newlib reentrant state | 76 B | — |
+| `uwTick` HAL tick counter | 4 B | — (SysTick used directly) |
+| **Total C BSS** | **628 B** | **8 B** (two `Cell<usize/bool>` statics) |
+
+The two Rust statics (`BLINK_INDEX`, `BUTTON_PRESSED`) occupy exactly 8 bytes —
+one `usize` (4 B on Cortex-M0+) and one `bool` padded to 4 B by alignment.
