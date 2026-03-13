@@ -59,6 +59,63 @@ VCO = 128 MHz; SYSCLK = 64 MHz.
 > (latest published: 0.2.0, January 2023).  `Cargo.toml` therefore points to
 > the `main` branch on GitHub.
 
+### Migration fixes from 0.2.0 → git main
+
+Switching from the published 0.2.0 to the git dependency introduced three
+breaking API changes that required fixes in `src/main.rs`.
+
+**1. PAC register accessor changed from field to method**
+
+The underlying `stm32g0` PAC (Peripheral Access Crate) moved register
+accessors from struct fields to methods. Any direct field access on a
+peripheral register block now fails to compile.
+
+```rust
+// 0.2.0 — field access
+(*stm32::EXTI::ptr()).fpr1.modify(|_, w| w.bits(1 << 13));
+
+// git main — method call
+(*stm32::EXTI::ptr()).fpr1().modify(|_, w| unsafe { w.bits(1 << 13) });
+```
+
+**2. `w.bits()` inside `modify` closures requires `unsafe`**
+
+In the new PAC, `w.bits(value)` — which writes a raw value to a register
+without checking individual field validity — is an `unsafe` function.
+Rust closures do not inherit the `unsafe` context from an enclosing `unsafe`
+block, so the `unsafe` marker must appear inside the closure itself.
+
+This is the same line as fix #1; both were needed together.
+
+**3. `FullConfig` replaced by `BasicConfig` for USART2**
+
+In 0.2.0, there was a single `FullConfig` type for all USART configuration.
+In git main, the HAL splits this into two types:
+
+- `BasicConfig` — baud rate, word length, parity, stop bits, pin inversion/swap.
+  Implemented for all USARTs.
+- `FullConfig` — extends `BasicConfig` with FIFO control, FIFO interrupts, and
+  receiver timeout.  Only implemented for USARTs that have a hardware FIFO
+  (USART1 and USART2 on the G0B1).
+
+Both `SerialExt<BasicConfig>` and `SerialExt<FullConfig>` are implemented for
+USART2.  When the compiler encounters ambiguity between two valid
+implementations, it resolves to whichever was expanded first in the macro —
+`BasicConfig` in this case.  Passing a `FullConfig` value then produces a
+type-mismatch error.
+
+This project only needs 115200 8N1 with no FIFO, so `BasicConfig` is correct:
+
+```rust
+// 0.2.0
+use stm32g0xx_hal::serial::FullConfig;
+dp.USART2.usart((pa2, pa3), FullConfig::default().baudrate(115200_u32.bps()), &mut rcc)
+
+// git main
+use stm32g0xx_hal::serial::BasicConfig;
+dp.USART2.usart((pa2, pa3), BasicConfig::default().baudrate(115200_u32.bps()), &mut rcc)
+```
+
 ## Prerequisites
 
 ```sh
