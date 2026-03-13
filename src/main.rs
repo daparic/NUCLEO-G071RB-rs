@@ -1,4 +1,4 @@
-//! NUCLEO-G071RB — Blink + Button demo (Rust port of the C HAL project)
+//! NUCLEO-G0B1RE — Blink + Button demo (Rust port of the C HAL project)
 //!
 //! Hardware:
 //!   LED4  : PA5  — green LED, push-pull output
@@ -32,7 +32,7 @@ use stm32g0xx_hal::{
     interrupt,
     prelude::*,
     rcc::{self, PllConfig, PLLSrc},
-    serial::FullConfig,
+    serial::BasicConfig,
     stm32::{self, Interrupt},
 };
 
@@ -56,8 +56,8 @@ fn EXTI4_15() {
     // pattern when the peripheral is owned by main() and inaccessible here.
     unsafe {
         (*stm32::EXTI::ptr())
-            .fpr1
-            .modify(|_, w| w.bits(1 << 13));
+            .fpr1()
+            .modify(|_, w| unsafe { w.bits(1 << 13) });
     }
 
     free(|cs| {
@@ -106,7 +106,7 @@ fn main() -> ! {
         .USART2
         .usart(
             (gpioa.pa2, gpioa.pa3),
-            FullConfig::default().baudrate(115200_u32.bps()),
+            BasicConfig::default().baudrate(115200_u32.bps()),
             &mut rcc,
         )
         .unwrap();
@@ -132,7 +132,7 @@ fn main() -> ! {
     let mut delay = Delay::new(cp.SYST, 64_000_000);
 
     // Use \r\n line endings: picocom (and most terminals) need CR+LF.
-    write!(serial, "== NUCLEO-G071RB-rs Blink+Button ==\r\n").ok();
+    write!(serial, "== NUCLEO-G0B1RE-rs Blink+Button ==\r\n").ok();
     write!(serial, "Press USER button to increase blink speed.\r\n").ok();
     write!(serial, "[BOOT] speed=0  half-period=1000 ms\r\n").ok();
 

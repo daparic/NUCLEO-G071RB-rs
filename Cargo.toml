@@ -1,5 +1,5 @@
 [package]
-name = "nucleo-g071rb"
+name = "nucleo-g0b1re"
 version = "0.1.0"
 edition = "2021"
 
@@ -13,8 +13,8 @@ cortex-m-rt  = "0.7"
 panic-halt   = "0.2"
 
 [dependencies.stm32g0xx-hal]
-version  = "0.2"
-features = ["stm32g071", "rt"]
+git      = "https://github.com/stm32-rs/stm32g0xx-hal"
+features = ["stm32g0b1", "rt"]
 
 [profile.release]
 codegen-units = 1

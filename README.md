@@ -1,9 +1,21 @@
-# NUCLEO-G071RB — Blink + Button (Rust)
+# NUCLEO-G0B1RE — Blink + Button (Rust)
 
-Rust port of the STM32 HAL C demo at [`../NUCLEO-G071RB/`](../NUCLEO-G071RB/).
+Rust port of the STM32 HAL C demo at [`../NUCLEO-G071RB/`](../NUCLEO-G071RB/)
+(originally written for the STM32G071RB; adapted here for the STM32G0B1RE).
 
 Pressing the **USER** button cycles the onboard LED through five blink speeds.
 Each speed change is reported over the virtual COM port (USART2 via ST-LINK).
+
+## MCU
+
+| Property | Value |
+|----------|-------|
+| Device | STM32G0B1RET6 |
+| Core | Cortex-M0+ |
+| Max clock | 64 MHz |
+| Flash | 512 KB @ 0x0800_0000 |
+| SRAM | 144 KB @ 0x2000_0000 |
+| Package | LQFP64 |
 
 ## Hardware
 
@@ -31,14 +43,21 @@ Each speed change is reported over the virtual COM port (USART2 via ST-LINK).
 HSI (16 MHz) → PLL (÷1 × 8 ÷2) → 64 MHz SYSCLK
 ```
 
+PLL parameters in code: `m=1` (÷1), `n=8` (×8), `r=2` (÷2).
+VCO = 128 MHz; SYSCLK = 64 MHz.
+
 ## Crate dependencies
 
-| Crate | Version | Role |
-|-------|---------|------|
-| `stm32g0xx-hal` | 0.2 | STM32G0 peripheral HAL |
+| Crate | Source | Role |
+|-------|--------|------|
+| `stm32g0xx-hal` | git main (unreleased) | STM32G0 peripheral HAL — `stm32g0b1` feature |
 | `cortex-m` | 0.7 | Core peripherals, critical sections, SysTick delay |
 | `cortex-m-rt` | 0.7 | Reset handler, vector table, `#[entry]`, `#[interrupt]` |
 | `panic-halt` | 0.2 | Panic handler (infinite loop) |
+
+> `stm32g0b1` support is not yet in any published release of `stm32g0xx-hal`
+> (latest published: 0.2.0, January 2023).  `Cargo.toml` therefore points to
+> the `main` branch on GitHub.
 
 ## Prerequisites
 
@@ -54,6 +73,8 @@ STM32CubeProgrammer 2.17 are expected by `.cargo/config.toml`).
 ```sh
 cargo build --release
 ```
+
+The first build fetches the git dependency and may take longer than usual.
 
 ### Firmware binary location
 
@@ -94,7 +115,7 @@ Open the ST-LINK virtual COM port at **115200 baud, 8N1** (typically
 `/dev/ttyACM0` on Linux):
 
 ```
-== NUCLEO-G071RB Blink+Button ==
+== NUCLEO-G0B1RE-rs Blink+Button ==
 Press USER button to increase blink speed.
 [BOOT] speed=0  half-period=1000 ms
 [BTN] speed=1  half-period=500 ms
@@ -104,16 +125,18 @@ Press USER button to increase blink speed.
 ## Size comparison
 
 Measured with `arm-none-eabi-size -A` on release builds.
+The C figures are from the equivalent STM32G071RB project (same code, same
+peripheral drivers); the binary code sizes are device-independent.
 
 | | Flash | RAM (BSS+DATA) | RAM (stack reservation) |
 |-|------:|---------------:|-------------------------:|
-| C (STM32 HAL + newlib-nano) | 11 116 B | 628 B | 1 540 B (fixed) |
-| Rust | 3 356 B | 8 B | ~35 900 B (all remaining) |
+| C (STM32 HAL + newlib-nano, G071RB) | 11 116 B | 628 B | 1 540 B (fixed) |
+| Rust (this project, G0B1RE) | ~3 356 B | 8 B | ~143 992 B (all remaining) |
 
 The C binary allocates a fixed 512 B heap + 1 024 B stack in the linker script
 (`._user_heap_stack`), for a worst-case RAM budget of **2 168 B**.
 The Rust binary has no fixed reservation — `cortex-m-rt` leaves all RAM above
-`.bss`/`.data` available as stack (~35.9 KB on this device).
+`.bss`/`.data` available as stack (~143.9 KB on this device).
 
 ### Why Rust Flash is ~3× smaller
 
